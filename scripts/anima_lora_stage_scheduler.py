@@ -2134,8 +2134,9 @@ def _patch_added_strengths(patch_destination, before_counts, state: RuntimeState
             continue
 
         for index in range(start, len(current_patches)):
-            patch = current_patches[index]
-            if not isinstance(patch, tuple) or len(patch) < 5:
+            wrapper = current_patches[index]
+            patch = wrapper.patch[0] if hasattr(wrapper, "patch") else wrapper
+            if not isinstance(patch, (tuple, list)) or len(patch) < 5:
                 continue
 
             strength_patch, patch_value, strength_model, offset, function = patch[:5]
@@ -2157,7 +2158,11 @@ def _patch_added_strengths(patch_destination, before_counts, state: RuntimeState
             else:
                 strength_patch = base_strength
 
-            current_patches[index] = (strength_patch, patch_value, strength_model, offset, function)
+            updated = (strength_patch, patch_value, strength_model, offset, function)
+            if hasattr(wrapper, "patch"):
+                wrapper.patch[0] = updated
+            else:
+                current_patches[index] = updated
 
 
 def _install_int8_stage_patch():
@@ -2335,7 +2340,8 @@ def _install_lora_logging_patch():
         clip_keys = networks.model_lora_keys_clip(clip.cond_stage_model) if clip is not None else {}
 
         if model.model.diffusion_model.__class__.__name__ == "Anima":
-            networks.process_anima(lora)
+            if not networks.process_anima(lora, len(model.model.diffusion_model.blocks)):
+                return model, clip
 
         lora_unmatch = lora
         lora_unet, lora_unmatch = networks.load_lora(lora_unmatch, unet_keys)
@@ -2399,7 +2405,7 @@ def install_patch():
             force_online = should_control and _is_unet_patcher(self) and _is_online_lora_compatible() and not bool(online_mode)
             effective_online_mode = True if force_online else online_mode
 
-            patch_destination = self.online_patches if effective_online_mode else self.patches
+            patch_destination = getattr(self, "online_patches", getattr(self, "weight_wrapper_patches", {})) if effective_online_mode else self.patches
             before_counts = {key: len(value) for key, value in patch_destination.items()} if should_control else {}
 
             if force_online:
